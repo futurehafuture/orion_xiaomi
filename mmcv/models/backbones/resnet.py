@@ -11,7 +11,26 @@ from ..utils import ResLayer
 
 
 class BasicBlock(BaseModule):
-    expansion = 1
+    """ResNet基础块 - 包含两个3x3卷积层的残差块
+    
+    这是ResNet-18和ResNet-34中使用的基础残差块结构，包含两个3x3卷积层，
+    每个卷积层后接批量归一化和ReLU激活函数，最后通过残差连接相加。
+    
+    Args:
+        inplanes (int): 输入通道数
+        planes (int): 输出通道数（第一个卷积层的输出通道数）
+        stride (int): 第一个卷积层的步长，默认为1
+        dilation (int): 卷积层的膨胀率，默认为1
+        downsample (nn.Module): 下采样模块，用于调整残差连接维度，默认为None
+        style (str): 卷积风格，'pytorch'或'caffe'，默认为'pytorch'
+        with_cp (bool): 是否使用梯度检查点节省内存，默认为False
+        conv_cfg (dict): 卷积层配置字典，默认为None
+        norm_cfg (dict): 归一化层配置字典，默认为{type: 'BN'}
+        dcn (dict): 可变形卷积配置，默认为None（未实现）
+        plugins (list): 插件配置列表，默认为None（未实现）
+        init_cfg (dict): 初始化配置，默认为None
+    """
+    expansion = 1  # 扩展系数，基础块为1
 
     def __init__(self,
                  inplanes,
@@ -20,74 +39,94 @@ class BasicBlock(BaseModule):
                  dilation=1,
                  downsample=None,
                  style='pytorch',
-                 with_cp=False,
+                 with极=False,
                  conv_cfg=None,
                  norm_cfg=dict(type='BN'),
                  dcn=None,
                  plugins=None,
                  init_cfg=None):
         super(BasicBlock, self).__init__(init_cfg)
-        assert dcn is None, 'Not implemented yet.'
-        assert plugins is None, 'Not implemented yet.'
+        # 检查未实现的功能
+        assert dcn is None, '可变形卷积尚未实现'
+        assert plugins is None, '插件功能尚未实现'
 
+        # 构建第一个归一化层
         self.norm1_name, norm1 = build_norm_layer(norm_cfg, planes, postfix=1)
+        # 构建第二个归一化层
         self.norm2_name, norm2 = build_norm_layer(norm_cfg, planes, postfix=2)
 
+        # 构建第一个3x3卷积层
         self.conv1 = build_conv_layer(
             conv_cfg,
             inplanes,
             planes,
-            3,
-            stride=stride,
-            padding=dilation,
-            dilation=dilation,
-            bias=False)
-        self.add_module(self.norm1_name, norm1)
+            3,  # 卷积核大小3x3
+            stride=stride,  # 步长
+            padding=dilation,  # 填充，考虑膨胀率
+            dilation=dilation,  # 膨胀率
+            bias=False)  # 不使用偏置，因为后面有BN
+        self.add_module(self.norm1_name, norm1)  # 添加归一化层到模块
+        
+        # 构建第二个3x3卷积层
         self.conv2 = build_conv_layer(
             conv_cfg, planes, planes, 3, padding=1, bias=False)
-        self.add_module(self.norm2_name, norm2)
+        self.add_module(self.norm2_name, norm2)  # 添加第二个归一化层
 
-        self.relu = nn.ReLU(inplace=True)
-        self.downsample = downsample
-        self.stride = stride
-        self.dilation = dilation
-        self.with_cp = with_cp
+        self.relu = nn.ReLU(inplace=True)  # ReLU激活函数，原地操作节省内存
+        self.downsample = downsample  # 下采样模块
+        self.stride = stride  # 步长
+        self.dilation = dilation  # 膨胀率
+        self.with_cp = with_cp  # 是否使用梯度检查点
 
     @property
     def norm1(self):
-        """nn.Module: normalization layer after the first convolution layer"""
+        """获取第一个卷积层后的归一化层"""
         return getattr(self, self.norm1_name)
 
     @property
     def norm2(self):
-        """nn.Module: normalization layer after the second convolution layer"""
+        """获取第二个卷积层后的归一化层"""
         return getattr(self, self.norm2_name)
 
     def forward(self, x):
-        """Forward function."""
+        """前向传播函数
+        
+        Args:
+            x (Tensor): 输入张量，形状为(batch_size, in_channels, height, width)
+            
+        Returns:
+            Tensor: 输出张量，形状与输入相同（如果stride=1）或下采样后
+        """
 
         def _inner_forward(x):
-            identity = x
+            """内部前向传播，用于梯度检查点"""
+            identity = x  # 保存原始输入用于残差连接
 
+            # 第一个卷积块：卷积 -> 归一化 -> 激活
             out = self.conv1(x)
             out = self.norm1(out)
             out = self.relu(out)
 
+            # 第二个卷积块：卷积 -> 归一化
             out = self.conv2(out)
             out = self.norm2(out)
 
+            # 如果需要下采样，调整残差连接的维度
             if self.downsample is not None:
                 identity = self.downsample(x)
 
+            # 残差连接：主路径输出 + 残差路径
             out += identity
 
             return out
 
+        # 使用梯度检查点或正常前向传播
         if self.with_cp and x.requires_grad:
-            out = cp.checkpoint(_inner_forward, x)
+            out = cp.checkpoint(_inner_forward, x)  # 节省内存但增加计算时间
         else:
             out = _inner_forward(x)
 
+        # 最终激活函数
         out = self.relu(out)
 
         return out

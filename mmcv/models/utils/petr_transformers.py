@@ -19,7 +19,7 @@ import warnings
 from mmcv.utils import force_fp32, auto_fp16
 
 
-class MultiheadAttentionWrapper(nn.MultiheadAttention):
+class MultiheadAttentionWrapper(nn.MultiheadAttention):  # wrapper的意思是 封装
     def __init__(self, *args, **kwargs):
         super(MultiheadAttentionWrapper, self).__init__(*args, **kwargs)
         self.fp16_enabled = True
